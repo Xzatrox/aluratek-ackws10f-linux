@@ -1,5 +1,7 @@
 # Aluratek ACKWS10F / AWFC10F — Mainline Linux (SD-Boot) & Home Assistant Kiosk
 
+<a href="https://www.buymeacoffee.com/xzatrox"><img src="https://img.buymeacoffee.com/button-api/?text=Buy me a coffee&emoji=&slug=xzatrox&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy Me A Coffee" /></a>
+
 Run **mainline Linux (`6.12`) + Debian 12 (`bookworm`, `armhf`)** cleanly from a microSD card on the **Aluratek ACKWS10F / AWFC10F** 10.1" digital photo frame (Allwinner A33, 1 GB DDR3, Mali-400 MP2) **without modifying the internal eMMC** — removing the SD card boots straight back into stock Android 6.0.1.
 
 ## What Works
