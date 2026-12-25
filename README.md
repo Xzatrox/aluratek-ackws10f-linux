@@ -11,6 +11,7 @@ Run **mainline Linux (`6.12`) + Debian 12 (`bookworm`, `armhf`)** cleanly from a
 - **MIPI-DSI Display:** `RJ101ML001HK32KA` (`JD9365DA-H3`, `800×1280` 4-lane MIPI-DSI, rotated to `1280×800` landscape in Xorg), PWM backlight (`PH0`) + enable (`PL4`).
 - **GPU Acceleration (Xorg):** Mali-400 MP2 via Mesa `lima` (`AccelMethod "glamor"`).
 - **Touchscreen (`silead_ts` / GSL1680):** Calibrated (`1024×640` raw coordinates + X11 `TransformationMatrix`), 4-byte `0xbc` reset fix, coordinate clamping, and 3 s ESD fault-recovery watchdog.
+- **Accelerometer (`da280`):** MiraMEMS DA280 3-axis accelerometer on `i2c-1` (`0x27`), exposed via Linux IIO (`/sys/bus/iio/devices/`) and `:8080` HTTP API (`?cmd=accel`, `?cmd=rotate&val=...`).
 - **Wi-Fi (`esp8089` SDIO):** Stock-extracted ESP8089 firmware + udev power-save disable (`iw dev wlan0 set power_save off`).
 - **Kiosk Stack:** Openbox + Firefox ESR (`layout.frame_rate=30`, RAM/surface caches + `96M` `tmpfs` HTTP cache) + `onboard` auto-showing on-screen keyboard + `edge-nav.py` swipe gestures + `:8080` HTTP control endpoint (`frame-control.py`).
 
@@ -22,6 +23,7 @@ Run **mainline Linux (`6.12`) + Debian 12 (`bookworm`, `armhf`)** cleanly from a
 | **microSD (`mmc0`)** | `PF0..PF5`, CD = `PB4`, supply = `axp22_dcdc1` (shares `PF2`/`PF4` with UART0, hence pinless console) |
 | **Display (`dsi`)** | `RJ101ML001HK32KA` (`jd9365da`), `800×1280`, reset = `PL5`, power = `axp22_dc1sw`, BL enable = `PL4`, PWM0 = `PH0` (`50 kHz`) |
 | **Touch (`i2c0 @ 0x40`)** | Silead GSL1680 (`gsl1680-aluratek.fw`), IRQ = `PB5` (`RISING`), wake = `PH1`, supply = `axp22_ldoio1` |
+| **Accelerometer (`i2c1 @ 0x27`)** | MiraMEMS DA280 3-axis 14-bit accelerometer (`miramems,da280` -> `da280.ko` IIO device) |
 | **Wi-Fi (`mmc1`)** | Espressif ESP8089 SDIO, `chip_en = PL6`, `wl_reg_on = PL11`, `wl_host_wake = PL7`, `dldo2 = 3.3V` |
 | **eMMC (`mmc2`)** | Disabled in both U-Boot and Linux DTs (stock Android 6.0.1 left intact) |
 
@@ -95,7 +97,7 @@ make KSRC=../linux-6.12 ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j$(nproc)
 ## Recovery & Tips
 - **USB Mass Storage (UMS) fallback:** Set `pf_mode=ums` in `/boot/uEnv.txt` (or `pf_mode=auto` to auto-enter UMS if a boot fails before `pf-boot-confirm.service` runs) to expose the SD card directly as a USB drive to a host PC.
 - **USB SSH:** When plugged into a PC via USB OTG, the frame enumerates RNDIS Ethernet at `192.168.7.2`.
-- **HTTP control API (`:8080`):** Supports `GET /?cmd=back|forward|reload|home|restart|reboot` and `GET /?cmd=brightness&val=0..100`.
+- **HTTP control API (`:8080`):** Supports `GET /?cmd=back|forward|reload|home|restart|reboot|status|accel`, `GET /?cmd=brightness&val=0..100`, and `GET /?cmd=rotate&val=left|right|normal|inverted`.
 - **Hardware caveat:** Similar retail/white-label frames (`PF1007L`, `BIUFRAME`, `AEEZO`) sometimes ship different SoCs (Rockchip RK3126) or panel/touch variants — verify `Allwinner A33` (`sunxi-fel` `1f3a:efe8` / Android `ro.product.board=astar`) before assuming compatibility.
 
 ## Licenses

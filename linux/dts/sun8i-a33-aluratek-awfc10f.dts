@@ -199,3 +199,13 @@
 	regulator-max-microvolt = <3300000>;
 	regulator-name = "vcc-3v3";
 };
+
+/* Accelerometer: MiraMEMS DA280 on TWI1 PH4/PH5 @0x27 (stock gsensor_para mir3da) */
+&i2c1 {
+	status = "okay";
+
+	accelerometer@27 {
+		compatible = "miramems,da280";
+		reg = <0x27>;
+	};
+};

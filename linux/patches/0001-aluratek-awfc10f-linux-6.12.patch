@@ -432,6 +432,29 @@ index 4abf4f102..b9b2e5482 100644
  	reset_control_assert(dsi->reset);
  	regulator_disable(dsi->regulator);
  }
+diff --git a/drivers/iio/accel/da280.c b/drivers/iio/accel/da280.c
+index 992286828..8154b01eb 100644
+--- a/drivers/iio/accel/da280.c
++++ b/drivers/iio/accel/da280.c
+@@ -169,9 +169,18 @@ static const struct i2c_device_id da280_i2c_id[] = {
+ };
+ MODULE_DEVICE_TABLE(i2c, da280_i2c_id);
+ 
++static const struct of_device_id da280_of_match[] = {
++	{ .compatible = "miramems,da217", .data = &da217_match_data },
++	{ .compatible = "miramems,da226", .data = &da226_match_data },
++	{ .compatible = "miramems,da280", .data = &da280_match_data },
++	{}
++};
++MODULE_DEVICE_TABLE(of, da280_of_match);
++
+ static struct i2c_driver da280_driver = {
+ 	.driver = {
+ 		.name = "da280",
++		.of_match_table = da280_of_match,
+ 		.acpi_match_table = da280_acpi_match,
+ 		.pm = pm_sleep_ptr(&da280_pm_ops),
+ 	},
 diff --git a/drivers/input/touchscreen/silead.c b/drivers/input/touchscreen/silead.c
 index 5ccc96764..659ee344e 100644
 --- a/drivers/input/touchscreen/silead.c
