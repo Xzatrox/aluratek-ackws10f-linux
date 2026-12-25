@@ -1,0 +1,4 @@
+# Copy to /etc/default/kiosk and customize your Home Assistant / dashboard URL:
+KIOSK_URL="https://homeassistant.local:8123/lovelace/0?kiosk"
+# Optional reachability/clock-sync URL (defaults to KIOSK_URL):
+# KIOSK_CHECK_URL="https://homeassistant.local:8123/"

@@ -1,0 +1,469 @@
+diff --git a/arch/arm/cpu/armv7/sunxi/fel_utils.S b/arch/arm/cpu/armv7/sunxi/fel_utils.S
+index 78bb1657..ee0d3828 100644
+--- a/arch/arm/cpu/armv7/sunxi/fel_utils.S
++++ b/arch/arm/cpu/armv7/sunxi/fel_utils.S
+@@ -35,3 +35,20 @@ ENTRY(return_to_fel)
+ 	msr	cpsr, r1		@ Write CPSR
+ 	bx	lr
+ ENDPROC(return_to_fel)
++
++ENTRY(jump_to_brom_fel)
++	mrs	r0, cpsr
++	orr	r0, r0, #0xc0
++	msr	cpsr, r0
++	ldr	r0, =fel_stash
++	ldr	r1, [r0, #16]
++	mcr	p15, 0, r1, c12, c0, 0
++	ldr	r1, [r0, #12]
++	mcr	p15, 0, r1, c1, c0, 0
++	isb
++	dsb
++	tst	r1, #0x2000
++	moveq	lr, #0x20
++	ldrne	lr, =0xffff0020
++	bx	lr
++ENDPROC(jump_to_brom_fel)
+diff --git a/arch/arm/dts/Makefile b/arch/arm/dts/Makefile
+index 976dbda4..75368859 100644
+--- a/arch/arm/dts/Makefile
++++ b/arch/arm/dts/Makefile
+@@ -604,6 +604,7 @@ dtb-$(CONFIG_MACH_SUN8I_A33) += \
+ 	sun8i-a33-ippo-q8h-v1.2.dtb \
+ 	sun8i-a33-olinuxino.dtb \
+ 	sun8i-a33-q8-tablet.dtb \
++	sun8i-a33-aluratek-awfc10f.dtb \
+ 	sun8i-a33-sinlinx-sina33.dtb \
+ 	sun8i-r16-bananapi-m2m.dtb \
+ 	sun8i-r16-nintendo-nes-classic.dtb \
+diff --git a/arch/arm/include/asm/arch-sunxi/sys_proto.h b/arch/arm/include/asm/arch-sunxi/sys_proto.h
+index 92c7721a..d8695dec 100644
+--- a/arch/arm/include/asm/arch-sunxi/sys_proto.h
++++ b/arch/arm/include/asm/arch-sunxi/sys_proto.h
+@@ -21,6 +21,18 @@ void sdelay(unsigned long);
+  * @sp:		BROM stack pointer
+  */
+ void return_to_fel(uint32_t lr, uint32_t sp);
++/* BootROM stash saved at SPL entry (mach-sunxi/board.c). */
++struct fel_stash {
++	uint32_t sp;
++	uint32_t lr;
++	uint32_t cpsr;
++	uint32_t sctlr;
++	uint32_t vbar;
++	uint32_t sp_irq;
++	uint32_t icc_pmr;
++	uint32_t icc_igrpen1;
++};
++extern struct fel_stash fel_stash;
+ 
+ /* Board / SoC level designware gmac init */
+ #if !defined CONFIG_XPL_BUILD && defined CONFIG_SUN7I_GMAC
+diff --git a/arch/arm/mach-sunxi/Kconfig b/arch/arm/mach-sunxi/Kconfig
+index 17179593..49d91076 100644
+--- a/arch/arm/mach-sunxi/Kconfig
++++ b/arch/arm/mach-sunxi/Kconfig
+@@ -752,6 +752,18 @@ config SUNXI_MINIMUM_DRAM_MB
+ 	the default payload addresses must be shifted down.
+ 	This is expected to be fixed by the SoC selection.
+ 
++config SUNXI_CONSOLE_NO_PINMUX
++	bool "Do not set a pin mux for the console UART"
++	select SYS_CONSOLE_IS_IN_ENV
++	select SYS_DEVICE_NULLDEV
++	help
++	The SPL normally switches two pins to the console UART selected by
++	CONFIG_CONS_INDEX. With this option it leaves every pin as it is.
++	The UART still runs, but its output reaches no pin. Use this on a
++	board where each possible console pin has another function
++	(ACKWS10F: PL2/PL3 = RSB PMIC, PB0/PB1 = keys, PF2/PF4 = SD card).
++	The device tree must not give the console UART a pinctrl property.
++
+ config UART0_PORT_F
+ 	bool "UART0 on MicroSD breakout board"
+ 	---help---
+@@ -1098,3 +1110,36 @@ config CHIP_DIP_SCAN
+ source "board/sunxi/Kconfig"
+ 
+ endif
++
++config ACKWS10F_EARLY_FEL
++	bool "ACKWS10F diagnostic: return to FEL at SPL board init entry"
++	depends on SPL
++	help
++	  Diagnostic build: the SPL returns to BootROM FEL before touching
++	  PMIC, DRAM or MMC. If this enumerates as 1f3a:efe8, SPL entry and
++	  USB work and the hang is later in board init.
++
++config ACKWS10F_GPIO_MARKER
++	bool "ACKWS10F diagnostic: scratchpad marker at SPL gpio_init"
++	depends on SPL
++	help
++	  Writes 'GPIO' to SRAM 0x7e14 at the first line of SPL gpio_init,
++	  before any pin mux. Host reads it over FEL after a failed load.
++
++config ACKWS10F_DRAM_WARMUP
++	bool "ACKWS10F warm-up SPL: DRAM init then return to FEL"
++	depends on SPL
++	help
++	  Diagnostic/warm-up build: run PMIC + DRAM init, then return to
++	  BootROM FEL instead of loading U-Boot. Warms DRAM training on
++	  units whose first cold init fails (pf1007l #6 pattern).
++
++config ACKWS10F_FIXED_DRAM
++	bool "ACKWS10F: fixed 1GB DRAM geometry, skip probe scan"
++	depends on MACH_SUN8I_A33
++	help
++	  Use the known 1 GB DDR3 geometry (16-bit, 1 rank, 15 rows, 2 KB
++	  pages) instead of auto_detect_dram_size(). The probe scan writes
++	  test patterns across the address space and hard-hangs the AXI bus
++	  when cold-boot training marginally failed, before any FEL fallback
++	  can run. This board's geometry is fixed and verified.
+diff --git a/arch/arm/mach-sunxi/board.c b/arch/arm/mach-sunxi/board.c
+index b1bf51f4..f2f1e05d 100644
+--- a/arch/arm/mach-sunxi/board.c
++++ b/arch/arm/mach-sunxi/board.c
+@@ -29,17 +29,6 @@
+ 
+ #include <linux/compiler.h>
+ 
+-struct fel_stash {
+-	uint32_t sp;
+-	uint32_t lr;
+-	uint32_t cpsr;
+-	uint32_t sctlr;
+-	uint32_t vbar;
+-	uint32_t sp_irq;
+-	uint32_t icc_pmr;
+-	uint32_t icc_igrpen1;
+-};
+-
+ struct fel_stash fel_stash __section(".data");
+ 
+ #ifdef CONFIG_ARM64
+@@ -81,7 +70,9 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+ static int gpio_init(void)
+ {
+ 	__maybe_unused uint val;
+-#if CONFIG_CONS_INDEX == 1 && defined(CONFIG_UART0_PORT_F)
++#if defined(CONFIG_SUNXI_CONSOLE_NO_PINMUX)
++	/* Console UART gets no pins on purpose (ACKWS10F). */
++#elif CONFIG_CONS_INDEX == 1 && defined(CONFIG_UART0_PORT_F)
+ #if defined(CONFIG_MACH_SUN4I) || \
+     defined(CONFIG_MACH_SUN7I) || \
+     defined(CONFIG_MACH_SUN8I_R40)
+diff --git a/arch/arm/mach-sunxi/dram_helpers.c b/arch/arm/mach-sunxi/dram_helpers.c
+index 83dbe4ca..49e33374 100644
+--- a/arch/arm/mach-sunxi/dram_helpers.c
++++ b/arch/arm/mach-sunxi/dram_helpers.c
+@@ -21,7 +21,7 @@ void mctl_await_completion(u32 *reg, u32 mask, u32 val)
+ 
+ 	while ((readl(reg) & mask) != val) {
+ 		if (timer_get_us() > tmo)
+-			panic("Timeout initialising DRAM\n");
++			return; /* ACKWS10F: fail soft; SPL falls back to FEL */
+ 	}
+ }
+ 
+diff --git a/arch/arm/mach-sunxi/dram_sun8i_a33.c b/arch/arm/mach-sunxi/dram_sun8i_a33.c
+index 0d08b6a4..342358cd 100644
+--- a/arch/arm/mach-sunxi/dram_sun8i_a33.c
++++ b/arch/arm/mach-sunxi/dram_sun8i_a33.c
+@@ -168,13 +168,14 @@ static void auto_set_timing_para(struct dram_para *para)
+ 	writel(reg_val, &mctl_ctl->rfshtmg);
+ }
+ 
+-static void mctl_set_pir(u32 val)
++static int mctl_set_pir(u32 val)
+ {
+ 	struct sunxi_mctl_ctl_reg * const mctl_ctl =
+ 		(struct sunxi_mctl_ctl_reg *)SUNXI_DRAM_CTL0_BASE;
+ 
+ 	writel(val, &mctl_ctl->pir);
+ 	mctl_await_completion(&mctl_ctl->pgsr0, 0x1, 0x1);
++	return (readl(&mctl_ctl->pgsr0) & 0x1) ? 0 : -EIO;
+ }
+ 
+ static void mctl_data_train_cfg(struct dram_para *para)
+@@ -192,11 +193,14 @@ static int mctl_train_dram(struct dram_para *para)
+ {
+ 	struct sunxi_mctl_ctl_reg * const mctl_ctl =
+ 		(struct sunxi_mctl_ctl_reg *)SUNXI_DRAM_CTL0_BASE;
++	u32 pgsr0;
+ 
+ 	mctl_data_train_cfg(para);
+-	mctl_set_pir(0x5f3);
++	if (mctl_set_pir(0x5f3))
++		return -EIO;
+ 
+-	return ((readl(&mctl_ctl->pgsr0) >> 20) & 0xff) ? -EIO : 0;
++	pgsr0 = readl(&mctl_ctl->pgsr0);
++	return ((pgsr0 >> 20) & 0xff) ? -EIO : 0;
+ }
+ 
+ static int mctl_channel_init(struct dram_para *para)
+@@ -243,7 +247,8 @@ static int mctl_channel_init(struct dram_para *para)
+ 	/* ZQ calibration */
+ 	writel(CONFIG_DRAM_ZQ & 0xff, &mctl_ctl->zqcr1);
+ 	/* CA calibration */
+-	mctl_set_pir(0x00000003);
++	if (mctl_set_pir(0x00000003))
++		return -EIO;
+ 	/* More ZQ calibration */
+ 	writel(readl(&mctl_ctl->zqsr0) | 0x10000000, &mctl_ctl->zqcr2);
+ 	writel((CONFIG_DRAM_ZQ >> 8) & 0xff, &mctl_ctl->zqcr1);
+@@ -280,8 +285,19 @@ static int mctl_channel_init(struct dram_para *para)
+ 			return -EIO;
+ 	}
+ done:
++	/*
++	 * ACKWS10F: on some units byte lane 0 comes out of training disabled,
++	 * so every even byte reads back as zero. Mirror lane 1 onto it, retrain.
++	 */
++	if (para->bus_width == 16 && !(readl(DXnGCR0(0)) & 0x1)) {
++		writel(readl(DXnGCR0(1)), DXnGCR0(0));
++		if (mctl_train_dram(para) != 0)
++			return -EIO;
++	}
+ 	/* Check the dramc status */
+ 	mctl_await_completion(&mctl_ctl->statr, 0x1, 0x1);
++	if (!(readl(&mctl_ctl->statr) & 0x1))
++		return -EIO;
+ 
+ 	/* Close DQS gating */
+ 	setbits_le32(&mctl_ctl->pgcr2, 0x3 << 6);
+@@ -343,10 +359,28 @@ unsigned long sunxi_dram_init(void)
+ 
+ 	mctl_sys_init(&para);
+ 
+-	if (mctl_channel_init(&para) != 0)
+-		return 0;
++	if (mctl_channel_init(&para) != 0) {
++		/* ACKWS10F: one full retry from a clean controller reset. */
++		mctl_sys_init(&para);
++		para.cs1 = 0; para.rank = 2; para.bus_width = 16;
++		if (mctl_channel_init(&para) != 0)
++			return 0;
++	}
+ 
++#ifdef CONFIG_ACKWS10F_FIXED_DRAM
++	/* ACKWS10F: 1 GB DDR3, geometry known from stock boot0. Skip the
++	 * mctl_mem_matches probe scan: it hard-hangs the bus when training
++	 * marginally failed, before any FEL fallback could run. */
++	para.cs1 = 0;
++	para.rank = 1;
++	para.rows = 16;
++	para.bank = 1;
++	para.bus_width = 16;
++	para.page_size = 2048;
++	mctl_set_cr(&para);
++#else
+ 	auto_detect_dram_size(&para);
++#endif
+ 
+ 	/* Enable master software clk */
+ 	writel(readl(&mctl_com->swonr) | 0x3ffff, &mctl_com->swonr);
+diff --git a/board/sunxi/Kconfig b/board/sunxi/Kconfig
+index 084a8b0c..ff640c7b 100644
+--- a/board/sunxi/Kconfig
++++ b/board/sunxi/Kconfig
+@@ -22,3 +22,6 @@ config SPL_IMAGE_TYPE
+ 	string
+ 	default "sunxi_egon" if SPL_IMAGE_TYPE_SUNXI_EGON
+ 	default "sunxi_toc0" if SPL_IMAGE_TYPE_SUNXI_TOC0
++
++
++
+diff --git a/board/sunxi/board.c b/board/sunxi/board.c
+index ac9cefc6..8cf396ac 100644
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -191,6 +191,8 @@ int board_init(void)
+ {
+ 	__maybe_unused int id_pfr1, ret;
+ 
++	writel(0x55425431, 0x01f0011c); /* 'UBT1' U-Boot proper reached */
++
+ 	gd->bd->bi_boot_params = (PHYS_SDRAM_0 + 0x100);
+ 
+ #if !defined(CONFIG_ARM64) && !defined(CONFIG_MACH_SUNIV)
+@@ -551,6 +553,10 @@ void sunxi_board_init(void)
+ {
+ 	int power_failed = 0;
+ 
++#if defined(CONFIG_XPL_BUILD) && defined(CONFIG_ACKWS10F_FIXED_DRAM)
++	writel(0x42493031, 0x01f00110); /* 'BI01' in RTC GP4 */
++#endif
++
+ #ifdef CONFIG_LED_STATUS
+ 	if (IS_ENABLED(CONFIG_SPL_DRIVERS_MISC))
+ 		status_led_init();
+@@ -630,11 +636,43 @@ void sunxi_board_init(void)
+ 	power_failed |= axp_set_sw(IS_ENABLED(CONFIG_AXP_SW_ON));
+ #endif
+ #endif	/* CONFIG_AXPxxx_POWER */
++#if defined(CONFIG_XPL_BUILD) && defined(CONFIG_AXP221_POWER)
++	if (!power_failed) {
++		u8 vbus_ctl;
++		if (!pmic_bus_read(0x30, &vbus_ctl)) {
++			vbus_ctl = (vbus_ctl & ~0x40) | 0x03;
++			pmic_bus_write(0x30, vbus_ctl);
++		}
++	}
++#endif
++#if defined(CONFIG_XPL_BUILD) && defined(CONFIG_ACKWS10F_FIXED_DRAM)
++	writel(0x41585031, 0x01f00114); /* 'AXP1' in RTC GP5 */
++#endif
+ 	printf("DRAM:");
+ 	gd->ram_size = sunxi_dram_init();
++#ifdef CONFIG_ACKWS10F_DRAM_WARMUP
++	writel(0x44524d31, 0x00007e24); /* 'DRM1' after dram init */
++	writel(gd->ram_size, 0x00007e28);
++#endif
+ 	printf(" %d MiB\n", (int)(gd->ram_size >> 20));
+-	if (!gd->ram_size)
++#if defined(CONFIG_XPL_BUILD) && defined(CONFIG_ACKWS10F_FIXED_DRAM)
++	writel(0x44523031, 0x01f00114); /* 'DR01' in RTC GP5 */
++	writel(gd->ram_size, 0x01f00118); /* ram_size in RTC GP6 */
++#endif
++	if (!gd->ram_size) {
++		if (sunxi_get_boot_device() == BOOT_DEVICE_BOARD) {
++			return_to_fel(fel_stash.sp, fel_stash.lr);
++		} else {
++			extern void jump_to_brom_fel(void);
++			jump_to_brom_fel();
++		}
+ 		hang();
++	}
++#ifdef CONFIG_ACKWS10F_DRAM_WARMUP
++	/* Warm-up build: DRAM is up; hand control back to FEL. */
++	writel(0x4452414d, 0x00007e1c); /* 'DRAM' marker: init succeeded */
++	return_to_fel(fel_stash.sp, fel_stash.lr);
++#endif
+ 
+ 	sunxi_spl_store_dram_size(gd->ram_size);
+ 
+@@ -646,6 +684,9 @@ void sunxi_board_init(void)
+ 		clock_set_pll1(get_board_sys_clk());
+ 	else
+ 		printf("Failed to set core voltage! Can't set CPU frequency\n");
++#if defined(CONFIG_XPL_BUILD) && defined(CONFIG_ACKWS10F_FIXED_DRAM)
++	writel(0x504c4c31, 0x01f0011c); /* 'PLL1' in RTC GP7 */
++#endif
+ }
+ #endif /* CONFIG_XPL_BUILD */
+ 
+diff --git a/cmd/Kconfig b/cmd/Kconfig
+index 057f091b..cafbb6d8 100644
+--- a/cmd/Kconfig
++++ b/cmd/Kconfig
+@@ -1748,6 +1748,14 @@ config CMD_USB_MASS_STORAGE
+ 	  export a block device: U-Boot, the USB device, acts as a simple
+ 	  external hard drive plugged on the host USB port.
+ 
++config CMD_UMS_NO_ABORT
++	bool "UMS: do not stop on console CTRL+C or on host eject"
++	depends on CMD_USB_MASS_STORAGE
++	help
++	  The ums command normally ends when the console receives CTRL+C or
++	  when the host sends START STOP UNIT (eject). With this option ums
++	  ends only when the USB cable check fails or on an I/O error.
++
+ config CMD_UMS_ABORT_KEYED
+ 	bool "UMS abort with any key"
+ 	depends on CMD_USB_MASS_STORAGE
+diff --git a/cmd/usb_mass_storage.c b/cmd/usb_mass_storage.c
+index 47e8b70c..34795f70 100644
+--- a/cmd/usb_mass_storage.c
++++ b/cmd/usb_mass_storage.c
+@@ -193,7 +193,7 @@ static int do_usb_mass_storage(struct cmd_tbl *cmdtp, int flag,
+ 		puts("Please connect USB cable.\n");
+ 
+ 		while (!g_dnl_board_usb_cable_connected()) {
+-			if (ctrlc()) {
++			if (!IS_ENABLED(CONFIG_CMD_UMS_NO_ABORT) && ctrlc()) {
+ 				puts("\rCTRL+C - Operation aborted.\n");
+ 				rc = CMD_RET_SUCCESS;
+ 				goto cleanup_register;
+diff --git a/common/spl/spl.c b/common/spl/spl.c
+index 76fd56df..47dd26b1 100644
+--- a/common/spl/spl.c
++++ b/common/spl/spl.c
+@@ -772,6 +772,13 @@ void board_init_r(gd_t *dummy1, ulong dummy2)
+ 			       ret);
+ 		else
+ 			puts(PHASE_PROMPT "failed to boot from all boot devices\n");
++#if defined(CONFIG_ARCH_SUNXI) && defined(CONFIG_XPL_BUILD)
++		{
++			extern void jump_to_brom_fel(void);
++			*(volatile u32 *)0x01f0011c = 0x4d4d4346; /* 'MMCF' */
++			jump_to_brom_fel();
++		}
++#endif
+ 		hang();
+ 	}
+ 
+@@ -856,6 +863,9 @@ void board_init_r(gd_t *dummy1, ulong dummy2)
+ 		}
+ 	}
+ 
++#if defined(CONFIG_ARCH_SUNXI) && defined(CONFIG_XPL_BUILD)
++	*(volatile u32 *)0x01f0011c = 0x4a4d5055; /* 'JMPU' */
++#endif
+ 	jump_to_image(&spl_image);
+ }
+ 
+diff --git a/drivers/usb/gadget/f_mass_storage.c b/drivers/usb/gadget/f_mass_storage.c
+index 71dc58da..fff0ee2b 100644
+--- a/drivers/usb/gadget/f_mass_storage.c
++++ b/drivers/usb/gadget/f_mass_storage.c
+@@ -664,13 +664,15 @@ static int sleep_thread(struct fsg_common *common)
+ 		}
+ 
+ 		if (k == 10) {
+-			/* Handle START-STOP UNIT */
+-			if (common->eject)
+-				return -EPIPE;
+-
+-			/* Handle CTRL+C */
+-			if (ctrlc())
+-				return -EPIPE;
++			if (!IS_ENABLED(CONFIG_CMD_UMS_NO_ABORT)) {
++				/* Handle START-STOP UNIT */
++				if (common->eject)
++					return -EPIPE;
++
++				/* Handle CTRL+C */
++				if (ctrlc())
++					return -EPIPE;
++			}
+ 
+ 			/* Check cable connection */
+ 			if (!g_dnl_board_usb_cable_connected())
+@@ -1323,6 +1325,10 @@ static int do_start_stop(struct fsg_common *common)
+ 		return -EINVAL;
+ 	}
+ 
++	/* Host eject is accepted but does not end ums (NO_ABORT). */
++	if (IS_ENABLED(CONFIG_CMD_UMS_NO_ABORT))
++		return 0;
++
+ 	common->eject = 1;
+ 
+ 	return 0;
+diff --git a/include/configs/sunxi-common.h b/include/configs/sunxi-common.h
+index b29a25d5..448cf375 100644
+--- a/include/configs/sunxi-common.h
++++ b/include/configs/sunxi-common.h
+@@ -244,7 +244,11 @@
+ 
+ #include <config_distro_bootcmd.h>
+ 
+-#ifdef CONFIG_USB_KEYBOARD
++#if defined(CONFIG_SUNXI_CONSOLE_NO_PINMUX)
++/* Console UART has no pins: no input from it. */
++#define CONSOLE_STDIN_SETTINGS \
++	"stdin=nulldev\0"
++#elif defined(CONFIG_USB_KEYBOARD)
+ #define CONSOLE_STDIN_SETTINGS \
+ 	"stdin=serial,usbkbd\0"
+ #else

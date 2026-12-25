@@ -1,0 +1,83 @@
+#!/bin/bash
+# X session: openbox + firefox kiosk + edge-gesture nav + onboard OSK
+xrandr --output DSI-1 --rotate left 2>/dev/null || true
+xset s off -dpms
+
+# Calibrated transform for silead_ts (1024x640 raw DSP in 800x1280 evdev -> 1280x800 landscape)
+xinput set-prop 'silead_ts' 'Coordinate Transformation Matrix' 0 1 0 -1 0 1 0 0 1 2>/dev/null || true
+
+# Start D-Bus session and enable AT-SPI2 accessibility so Onboard auto-shows on text inputs
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+  eval "$(dbus-launch --sh-syntax)"
+fi
+export DBUS_SESSION_BUS_ADDRESS
+export GTK_MODULES=gail:atk-bridge
+export ACCESSIBILITY_ENABLED=1
+export GNOME_ACCESSIBILITY=1
+export NO_AT_BRIDGE=0
+
+# Configure Onboard: force-to-top (above F11 Firefox), auto-show + floating toggle button
+gsettings set org.onboard start-minimized true
+gsettings set org.onboard show-status-icon false
+gsettings set org.onboard.auto-show enabled true
+gsettings set org.onboard.auto-show hide-on-key-press false
+gsettings set org.onboard.window docking-enabled false
+gsettings set org.onboard.window force-to-top true
+gsettings set org.onboard.window.landscape width 1280
+gsettings set org.onboard.window.landscape height 250
+gsettings set org.onboard.window.landscape x 0
+gsettings set org.onboard.window.landscape y 550
+gsettings set org.onboard.icon-palette in-use true
+gsettings set org.onboard.icon-palette.landscape x 1200
+gsettings set org.onboard.icon-palette.landscape y 720
+
+openbox &
+onboard >/tmp/onboard.log 2>&1 &
+/usr/local/bin/edge-nav.py &
+/usr/local/bin/frame-control.py &
+
+# Wait briefly for Wi-Fi / Home Assistant so Firefox doesn't open before wlan0 is ready
+[ -f /etc/default/kiosk ] && . /etc/default/kiosk
+for _ in $(seq 1 30); do
+  if curl -sk -o /dev/null --max-time 2 "${KIOSK_CHECK_URL:-${KIOSK_URL:-https://homeassistant.local:8123}}"; then
+    break
+  fi
+  sleep 1
+done
+
+# Approximate clock from HA HTTP Date header before TLS/auth if NTP hasn't synced yet
+ha_date=$(curl -skI --max-time 3 "${KIOSK_CHECK_URL:-${KIOSK_URL:-https://homeassistant.local:8123}}" | awk -F': ' 'tolower($1)=="date"{gsub(/\r/,"",$2); print $2; exit}')
+if [ -n "$ha_date" ]; then
+  date -s "$ha_date" >/dev/null 2>&1 || true
+fi
+
+mkdir -p /root/.ff-kiosk
+export MOZ_DISABLE_CONTENT_SANDBOX=1
+export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1
+export MOZ_DISABLE_RDD_SANDBOX=1
+
+while true; do
+  pkill -9 firefox-esr 2>/dev/null || true
+  rm -rf /root/.ff-kiosk/.parentlock /root/.ff-kiosk/lock /root/.ff-kiosk/.startup-incomplete /root/.ff-kiosk/sessionstore-backups /root/.ff-kiosk/sessionCheckpoints.json
+  (
+    for _ in $(seq 1 45); do
+      win=$(DISPLAY=:0 xdotool search --onlyvisible --class "firefox" 2>/dev/null | head -n1)
+      if [ -n "$win" ]; then
+        sleep 20
+        eval "$(DISPLAY=:0 xdotool getwindowgeometry --shell "$win" 2>/dev/null || true)"
+        if [ "${Y:-1}" -gt 0 ] || [ "${HEIGHT:-0}" -lt 800 ]; then
+          DISPLAY=:0 xdotool windowactivate --sync "$win" key F11 2>/dev/null || true
+        fi
+        break
+      fi
+      sleep 1
+    done
+  ) &
+  F11_HELPER=$!
+  [ -f /etc/default/kiosk ] && . /etc/default/kiosk
+  KIOSK_URL="${KIOSK_URL:-https://homeassistant.local:8123}"
+  firefox-esr --no-remote --profile /root/.ff-kiosk \
+    "$KIOSK_URL" > /tmp/firefox-kiosk.log 2>&1
+  kill $F11_HELPER 2>/dev/null || true
+  sleep 2
+done

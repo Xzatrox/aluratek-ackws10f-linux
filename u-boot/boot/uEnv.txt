@@ -1,0 +1,5 @@
+# ACKWS10F settings for boot.scr. Plain text name=value per line.
+# pf_mode=auto  : Linux; USB disk mode after an unconfirmed Linux start
+# pf_mode=linux : always Linux (allows standalone power-on without USB host)
+# pf_mode=ums   : always USB disk mode (SD card appears as USB drive)
+pf_mode=linux

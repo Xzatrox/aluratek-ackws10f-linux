@@ -1,0 +1,12 @@
+[Unit]
+Description=Confirm successful Linux boot to U-Boot (/pf/linux-ok.env)
+After=multi-user.target usb-gadget.service
+Wants=usb-gadget.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pf-boot-confirm.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

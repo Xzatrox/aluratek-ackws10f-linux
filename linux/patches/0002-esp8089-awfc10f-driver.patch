@@ -1,0 +1,304 @@
+diff --git a/esp_conf.h b/esp_conf.h
+index 76c4bb3..16484ab 100755
+--- a/esp_conf.h
++++ b/esp_conf.h
+@@ -1,6 +1,6 @@
+ #ifndef _ESP_CONF_H_
+ #define _ESP_CONF_H_
+ 
+-#define INIT_DATA_CONF_BUF "crystal_26M_en=1;test_xtal=0;sdio_configure=2;bt_configure=0;bt_protocol=0;dual_ant_configure=0;test_uart_configure=2;share_xtal=0;gpio_wake=0;no_auto_sleep=0;ext_rst=0;wakeup_gpio=12;ate_test=0;speed_suspend=0;$"
++#define INIT_DATA_CONF_BUF "crystal_26M_en=0;test_xtal=0;sdio_configure=2;bt_configure=0;bt_protocol=0;dual_ant_configure=0;test_uart_configure=2;share_xtal=0;gpio_wake=0;no_auto_sleep=0;ext_rst=0;wakeup_gpio=12;ate_test=0;speed_suspend=1;$"
+ 
+ #endif /*_ESP_CONF_H_ */
+diff --git a/esp_ctrl.c b/esp_ctrl.c
+index c3be4ff..5be9ec8 100755
+--- a/esp_ctrl.c
++++ b/esp_ctrl.c
+@@ -343,6 +343,11 @@ int sip_parse_events(struct esp_sip *sip, u8 *buf)
+ 
+ #ifdef HAS_INIT_DATA
+ #include "esp_init_data.h"
++static int xtal_26m = -1;
++module_param(xtal_26m, int, 0644);
++MODULE_PARM_DESC(xtal_26m, "Override crystal_26M_en (-1=stock, 0=40MHz, 1=26MHz)");
++static int sdio_cfg = -1;
++module_param(sdio_cfg, int, 0644);
+ #else
+ #define ESP_INIT_NAME "esp_init_data.bin"
+ #endif /* HAS_INIT_DATA */
+@@ -377,6 +382,11 @@ void sip_send_chip_init(struct esp_sip *sip)
+ #endif /* !HAS_INIT_DATA */
+ 
+ 	fix_init_data(esp_init_data, size);
++	if (xtal_26m >= 0) esp_init_data[48] = (u8)xtal_26m;
++	if (sdio_cfg >= 0) esp_init_data[50] = (u8)sdio_cfg;
++	printk(KERN_INFO "esp8089: chip_init b26=%02x b27=%02x b48(xtal26)=%02x b50(sdio)=%02x b54=%02x b64=%02x b65=%02x\n",
++	       (u8)esp_init_data[26], (u8)esp_init_data[27], (u8)esp_init_data[48],
++	       (u8)esp_init_data[50], (u8)esp_init_data[54], (u8)esp_init_data[64], (u8)esp_init_data[65]);
+ 
+ 	atomic_sub(1, &sip->tx_credits);
+ 	
+diff --git a/esp_init_data.h b/esp_init_data.h
+index 38a349d..227f7f3 100755
+--- a/esp_init_data.h
++++ b/esp_init_data.h
+@@ -1 +1 @@
+-static char esp_init_data[] = {0x5,0x0,4,2,5,5,5,2,5,0,4,5,5,4,5,5,4,-2,-3,-1,-16,-16,-16,-32,-32,-32,204,1,0xff,0xff,0,0,0,0,82,78,74,68,64,56,0,0,1,1,2,3,4,5,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,240,10,0x0,0x0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+\ No newline at end of file
++static char esp_init_data[] = {0x05,0x00,0x04,0x02,0x05,0x05,0x05,0x02,0x05,0x00,0x04,0x05,0x05,0x04,0x05,0x05,0x04,0xfe,0xfd,0xff,0xf0,0xf0,0xf0,0xe0,0xe0,0xe0,0xe1,0x0a,0xff,0xff,0x00,0x00,0x00,0x00,0x52,0x4e,0x4a,0x44,0x40,0x38,0x00,0x00,0x01,0x01,0x02,0x03,0x04,0x05,0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xe1,0x0a,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
+diff --git a/esp_mac80211.c b/esp_mac80211.c
+index adbf3e5..76634a8 100755
+--- a/esp_mac80211.c
++++ b/esp_mac80211.c
+@@ -137,7 +137,7 @@ static int esp_op_start(struct ieee80211_hw *hw)
+ 	return 0;
+ }
+ 
+-static void esp_op_stop(struct ieee80211_hw *hw)
++static void esp_op_stop(struct ieee80211_hw *hw, bool suspend)
+ {
+ 	struct esp_pub *epub;
+ 
+@@ -1426,9 +1426,10 @@ static int esp_op_hw_scan(struct ieee80211_hw *hw,
+ #else
+ static int esp_op_hw_scan(struct ieee80211_hw *hw,
+                           struct ieee80211_vif *vif,
+-                          struct cfg80211_scan_request *req)
++                          struct ieee80211_scan_request *hw_req)
+ #endif /* NEW_KERNEL && KERNEL_35 */
+ {
++        struct cfg80211_scan_request *req = &hw_req->req;
+         struct esp_pub *epub = (struct esp_pub *)hw->priv;
+         int i, ret;
+         bool scan_often = true;
+@@ -1436,7 +1437,8 @@ static int esp_op_hw_scan(struct ieee80211_hw *hw,
+         ESP_IEEE80211_DBG(ESP_DBG_OP, "%s\n", __func__);
+ 
+         ESP_IEEE80211_DBG(ESP_DBG_TRACE, "scan, %d\n", req->n_ssids);
+-        ESP_IEEE80211_DBG(ESP_DBG_TRACE, "scan, len 1:%d,ssid 1:%s\n", req->ssids->ssid_len, req->ssids->ssid_len == 0? "":(char *)req->ssids->ssid);
++        if (req->n_ssids > 0)
++                ESP_IEEE80211_DBG(ESP_DBG_TRACE, "scan, len 1:%d,ssid 1:%s\n", req->ssids->ssid_len, req->ssids->ssid_len == 0? "":(char *)req->ssids->ssid);
+         if(req->n_ssids > 1)
+                 ESP_IEEE80211_DBG(ESP_DBG_TRACE, "scan, len 2:%d,ssid 2:%s\n", (req->ssids+1)->ssid_len, (req->ssids+1)->ssid_len == 0? "":(char *)(req->ssids + 1)->ssid);
+ 
+@@ -1520,9 +1522,10 @@ static int esp_op_hw_scan(struct ieee80211_hw *hw,
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))
+ static int esp_op_remain_on_channel(struct ieee80211_hw *hw,
++                                    struct ieee80211_vif *vif,
+                                     struct ieee80211_channel *chan,
+-                                    enum nl80211_channel_type channel_type,
+-                                    int duration)
++                                    int duration,
++                                    enum ieee80211_roc_type type)
+ {
+       struct esp_pub *epub = (struct esp_pub *)hw->priv;
+ 
+@@ -1531,7 +1534,8 @@ static int esp_op_remain_on_channel(struct ieee80211_hw *hw,
+       return 0;
+ }
+ 
+-static int esp_op_cancel_remain_on_channel(struct ieee80211_hw *hw)
++static int esp_op_cancel_remain_on_channel(struct ieee80211_hw *hw,
++                                           struct ieee80211_vif *vif)
+ {
+       struct esp_pub *epub = (struct esp_pub *)hw->priv;
+ 
+@@ -1921,6 +1925,12 @@ static const struct ieee80211_ops esp_mac80211_ops = {
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
+ 	.wake_tx_queue = ieee80211_handle_wake_tx_queue,
+ #endif
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0))
++	.add_chanctx = ieee80211_emulate_add_chanctx,
++	.remove_chanctx = ieee80211_emulate_remove_chanctx,
++	.change_chanctx = ieee80211_emulate_change_chanctx,
++	.switch_vif_chanctx = ieee80211_emulate_switch_vif_chanctx,
++#endif
+ #if (LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 39))        
+ #ifdef CONFIG_PM
+         .suspend = esp_op_suspend,
+diff --git a/esp_main.c b/esp_main.c
+index d3ae897..6426eb7 100755
+--- a/esp_main.c
++++ b/esp_main.c
+@@ -78,7 +78,7 @@ int esp_pub_init_all(struct esp_pub *epub)
+ 	/* completion for bootup event poll*/
+ 	DECLARE_COMPLETION_ONSTACK(complete);
+ 	atomic_set(&epub->ps.state, ESP_PM_OFF);
+-	if(epub->sdio_state == ESP_SDIO_STATE_FIRST_INIT){
++	if(epub->sip == NULL){
+ 		epub->sip = sip_attach(epub);
+ 		if (epub->sip == NULL) {
+ 			printk(KERN_ERR "%s sip alloc failed\n", __func__);
+diff --git a/esp_sip.c b/esp_sip.c
+index 632db86..6e52de2 100755
+--- a/esp_sip.c
++++ b/esp_sip.c
+@@ -1171,7 +1171,7 @@ sip_txdoneq_process(struct esp_sip *sip, struct sip_evt_tx_report *tx_report)
+                                 tx_info->status.rates[1].idx = -1;
+ #endif /* HOST_RC */
+ 
+-                                ieee80211_tx_status(epub->hw, skb);
++                                ieee80211_tx_status_skb(epub->hw, skb);
+                                 matchs++;
+                                 atomic_dec(&sip->pending_tx_status);
+                                 STRACE_RX_TXSTATUS_INC();
+@@ -1196,7 +1196,7 @@ sip_txdoneq_process(struct esp_sip *sip)
+         struct esp_pub *epub = sip->epub;
+         struct sk_buff *skb;
+         while ((skb = skb_dequeue(&epub->txdoneq))) {
+-                ieee80211_tx_status(epub->hw, skb);
++                ieee80211_tx_status_skb(epub->hw, skb);
+         }
+ }
+ #endif
+@@ -1329,7 +1329,7 @@ _exit:
+ #ifndef FAST_TX_NOWAIT 
+         skb_queue_tail(&sip->epub->txdoneq, skb);
+ #else
+-        ieee80211_tx_status(sip->epub->hw, skb);
++        ieee80211_tx_status_skb(sip->epub->hw, skb);
+ #endif
+ }
+ #endif /* FAST_TX_STATUS */
+diff --git a/sdio_sif_esp.c b/sdio_sif_esp.c
+index 780f7bc..18f7c91 100755
+--- a/sdio_sif_esp.c
++++ b/sdio_sif_esp.c
+@@ -53,7 +53,11 @@ unsigned int esp_msg_level = ESP_DBG_ERROR | ESP_SHOW;
+ static struct semaphore esp_powerup_sem;
+ 
+ static enum esp_sdio_state sif_sdio_state;
++static int skip_first_init = 0;
++module_param(skip_first_init, int, 0644);
++MODULE_PARM_DESC(skip_first_init, "Skip FIRST_INIT test pass and load eagle_fw2 directly");
+ struct esp_sdio_ctrl *sif_sctrl = NULL;
++static struct sdio_func *saved_sdio_func = NULL;
+ 
+ #ifdef ESP_ANDROID_LOGGER
+ bool log_off = false;
+@@ -505,7 +509,7 @@ static int esp_sdio_probe(struct sdio_func *func, const struct sdio_device_id *i
+                         "sdio_func_num: 0x%X, vendor id: 0x%X, dev id: 0x%X, block size: 0x%X/0x%X\n",
+                         func->num, func->vendor, func->device, func->max_blksize,
+                         func->cur_blksize);
+-	if(sif_sdio_state == ESP_SDIO_STATE_FIRST_INIT){
++	if(sif_sctrl == NULL){
+ 		sctrl = kzalloc(sizeof(struct esp_sdio_ctrl), GFP_KERNEL);
+ 
+ 		if (sctrl == NULL) {
+@@ -553,6 +557,7 @@ static int esp_sdio_probe(struct sdio_func *func, const struct sdio_device_id *i
+         epub->sdio_state = sif_sdio_state;
+ 
+         sctrl->func = func;
++        saved_sdio_func = func;
+         sdio_set_drvdata(func, sctrl);
+ 
+         sctrl->id = id;
+@@ -660,6 +665,9 @@ static void esp_sdio_remove(struct sdio_func *func)
+                 }
+ 		sctrl->epub->sdio_state = sif_sdio_state;
+ 		if(sif_sdio_state != ESP_SDIO_STATE_FIRST_NORMAL_EXIT){
++			if (sctrl->epub->sip)
++				atomic_set(&sctrl->epub->sip->state, SIP_STOP);
++			sif_disable_irq(sctrl->epub);
+                 	if (sctrl->epub->sip) {
+                         	sip_detach(sctrl->epub->sip);
+                         	sctrl->epub->sip = NULL;
+@@ -698,6 +706,8 @@ static void esp_sdio_remove(struct sdio_func *func)
+ 
+         } while (0);
+         
++	if (sif_sdio_state != ESP_SDIO_STATE_FIRST_NORMAL_EXIT && sif_sctrl == sctrl)
++		sif_sctrl = NULL;
+ 	sdio_set_drvdata(func,NULL);
+ 	
+         esp_dbg(ESP_DBG_TRACE, "eagle sdio remove complete\n");
+@@ -860,27 +870,35 @@ static int /*__init*/ esp_sdio_init(void)
+ 
+         sdio_unregister_driver(&esp_sdio_dummy_driver);
+         
+-        sif_sdio_state = ESP_SDIO_STATE_FIRST_INIT;
+-	sema_init(&esp_powerup_sem, 0);
++        if (skip_first_init) {
++                sif_sdio_state = ESP_SDIO_STATE_SECOND_INIT;
++                err = sdio_register_driver(&esp_sdio_driver);
++        } else {
++                sif_sdio_state = ESP_SDIO_STATE_FIRST_INIT;
++                sema_init(&esp_powerup_sem, 0);
+ 
+-        sdio_register_driver(&esp_sdio_driver);
++                sdio_register_driver(&esp_sdio_driver);
+ 
+-        if ((down_timeout(&esp_powerup_sem,
+-                                 msecs_to_jiffies(ESP_WAIT_UP_TIME_MS)) == 0 ) && sif_get_ate_config() == 0) {
+-		if(sif_sdio_state == ESP_SDIO_STATE_FIRST_NORMAL_EXIT){
+-                	sdio_unregister_driver(&esp_sdio_driver);
++                if ((down_timeout(&esp_powerup_sem,
++                                         msecs_to_jiffies(ESP_WAIT_UP_TIME_MS)) == 0 ) && sif_get_ate_config() == 0) {
++                        if(sif_sdio_state == ESP_SDIO_STATE_FIRST_NORMAL_EXIT){
++                                struct sdio_func *func = sif_sctrl ? sif_sctrl->func : NULL;
++                                sdio_unregister_driver(&esp_sdio_driver);
+ 
+-                	sif_platform_rescan_card(0);
++                                if (func && func->card) {
++                                        int sw_ret;
++                                        sdio_claim_host(func);
++                                        sw_ret = mmc_sw_reset(func->card);
++                                        sdio_release_host(func);
++                                        printk(KERN_INFO "esp8089: mmc_sw_reset after FIRST_INIT ret=%d\n", sw_ret);
++                                }
++                                msleep(100);
+ 
+-			msleep(100);
+-                
+-			sif_platform_rescan_card(1);
++                                sif_sdio_state = ESP_SDIO_STATE_SECOND_INIT;
+ 
+-			sif_sdio_state = ESP_SDIO_STATE_SECOND_INIT;
+-        	
+-			sdio_register_driver(&esp_sdio_driver);
+-		}
+-                
++                                err = sdio_register_driver(&esp_sdio_driver);
++                        }
++                }
+         }
+ 
+ 
+@@ -904,7 +922,14 @@ static void  /*__exit*/ esp_sdio_exit(void)
+         esp_unregister_early_suspend();
+ 
+ 	sdio_unregister_driver(&esp_sdio_driver);
+-	
++
++	if (saved_sdio_func && saved_sdio_func->card) {
++		sdio_claim_host(saved_sdio_func);
++		mmc_hw_reset(saved_sdio_func->card);
++		sdio_release_host(saved_sdio_func);
++		saved_sdio_func = NULL;
++	}
++
+ 	sif_platform_rescan_card(0);
+ 
+ #ifndef FPGA_DEBUG
+diff --git a/sdio_stub.c b/sdio_stub.c
+index 38c8b13..04e3c53 100755
+--- a/sdio_stub.c
++++ b/sdio_stub.c
+@@ -52,15 +52,7 @@ void sif_platform_reset_target(void)
+ 	 * working with gpiod and a corresponding dt overlay. Embarrassingly
+ 	 * specific to Pi3 and earlier.
+ 	 */
+-	struct gpio_chip *chip = gpiochip_find(PINCTRL_CHIP, is_pi_gpio);
+-	if (!chip) {
+-		printk("Couldn't find libgpio chip for GPIO!\n");
+-	}
+-	else {
+-		chip->direction_output(chip, esp_reset_gpio, 0);
+-		msleep(200);
+-		chip->direction_input(chip, esp_reset_gpio);
+-    	}
++	/* A33 uses DT mmc-pwrseq */
+ }
+ 
+ void sif_platform_target_poweroff(void)

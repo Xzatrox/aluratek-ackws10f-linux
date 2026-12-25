@@ -1,0 +1,10 @@
+*.img
+*.img.gz
+*.part
+*.tar.gz
+zImage
+*.dtb
+*.bin
+!firmware/esp_init_data.bin
+.DS_Store
+Thumbs.db

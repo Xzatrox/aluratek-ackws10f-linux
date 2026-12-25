@@ -1,0 +1,114 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mkdir -p /new_root /bootfat
+
+stage() {
+	echo "ackws10f-initramfs: $*" > /dev/kmsg
+	echo "ackws10f-initramfs: $*" > /dev/console
+	if [ -d /bootfat/pf ]; then echo "$*" > "/bootfat/pf/stage.txt"; fi
+}
+
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+G=/sys/kernel/config/usb_gadget/g1
+mkdir -p $G 2>/dev/null
+echo 0x1d6b > $G/idVendor
+echo 0x0104 > $G/idProduct
+echo 0xEF > $G/bDeviceClass
+echo 0x02 > $G/bDeviceSubClass
+echo 0x01 > $G/bDeviceProtocol
+mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409
+echo "0123456789" > $G/strings/0x409/serialnumber
+echo "Aluratek" > $G/strings/0x409/manufacturer
+echo "ACKWS10F frame" > $G/strings/0x409/product
+echo "CDC RNDIS+ACM" > $G/configs/c.1/strings/0x409/configuration
+mkdir -p $G/functions/rndis.usb0 $G/functions/acm.GS0 2>/dev/null
+echo "02:00:00:00:00:01" > $G/functions/rndis.usb0/dev_addr
+echo "02:00:00:00:00:02" > $G/functions/rndis.usb0/host_addr
+echo 1 > $G/os_desc/use
+echo 0xcd > $G/os_desc/b_vendor_code
+echo MSFT100 > $G/os_desc/qw_sign
+echo RNDIS > $G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id
+echo 5162001 > $G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
+ln -s $G/functions/rndis.usb0 $G/configs/c.1/00_rndis.usb0 2>/dev/null
+ln -s $G/functions/acm.GS0 $G/configs/c.1/01_acm.GS0 2>/dev/null
+ln -s $G/configs/c.1 $G/os_desc/ 2>/dev/null
+U=$(ls /sys/class/udc | head -1)
+[ -n "$U" ] && echo "$U" > $G/UDC 2>/dev/null
+
+stage "20-initramfs-start"
+
+i=0
+while [ $i -lt 100 ]; do
+	for p in /dev/mmcblk*p1; do
+		[ -b "$p" ] && mount -t vfat -o rw,noatime,flush "$p" /bootfat 2>/dev/null && break 2
+	done
+	sleep 0.1; i=$((i+1))
+done
+mkdir -p /bootfat/pf 2>/dev/null
+stage "25-fat-mounted"
+
+if [ -f /bootfat/pf/uboot.env ]; then
+	b=$(sed -n 's/^pf_boots=//p' /bootfat/pf/uboot.env | head -1)
+	[ -n "$b" ] && { echo "pf_ok=$b" > /bootfat/pf/linux-ok.env; sync; }
+fi
+
+i=0
+while [ ! -c /dev/ttyGS0 ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+if [ -c /dev/ttyGS0 ]; then
+	stage "30-gadget-up ttyGS0"
+else
+	stage "30-gadget-serial-missing"
+fi
+
+pf_shell=0
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in pf.shell) pf_shell=1 ;; esac
+done
+if [ "$pf_shell" = 1 ]; then
+	stage "39-RESCUE shell on ttyGS0"
+	( while :; do
+		[ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+		sleep 2
+	done ) &
+	sleep 600
+	reboot -f
+fi
+
+rootdev=""
+i=0
+while [ $i -lt 300 ]; do
+	rootdev=$(blkid -L framroot 2>/dev/null)
+	[ -n "$rootdev" ] && [ -b "$rootdev" ] && break
+	rootdev=""
+	for p in /dev/mmcblk*p2 /dev/mmcblk*p3; do
+		[ -b "$p" ] || continue
+		lbl=$(dd if="$p" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\0')
+		[ "$lbl" = framroot ] && { rootdev=$p; break; }
+	done
+	[ -n "$rootdev" ] && break
+	sleep 0.1; i=$((i+1))
+done
+if [ -z "$rootdev" ] || ! mount -t ext4 -o rw "$rootdev" /new_root 2>/dev/null; then
+	stage "40-ROOT-FAILED rescue shell on ttyGS0"
+	( while :; do
+		[ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+		sleep 2
+	done ) &
+	sleep 600
+	reboot -f
+fi
+stage "35-root-mounted $rootdev"
+stage "37-switching-root"
+
+sync
+umount /bootfat 2>/dev/null
+umount /sys/kernel/config 2>/dev/null
+mount --move /proc /new_root/proc || { echo "MOVE_PROC_FAIL=$?" > /dev/kmsg; umount /proc; }
+mount --move /sys /new_root/sys || { echo "MOVE_SYS_FAIL=$?" > /dev/kmsg; umount /sys; }
+mount --move /dev /new_root/dev || { echo "MOVE_DEV_FAIL=$?" > /dev/kmsg; }
+exec /bin/busybox switch_root /new_root /sbin/init
+echo "38-SWITCH_ROOT_FAILED=$?" > /dev/kmsg
+sleep 600

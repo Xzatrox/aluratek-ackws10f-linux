@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Aluratek ACKWS10F / AWFC10F U-Boot: boots Linux from SD, eMMC untouched.
+ * Console UART0 runs with NO pins (SUNXI_CONSOLE_NO_PINMUX).
+ */
+/dts-v1/;
+#include "sun8i-a33.dtsi"
+#include "sun8i-q8-common.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	model = "Aluratek AWFC10F";
+	compatible = "aluratek,awfc10f", "allwinner,sun8i-a33";
+	aliases { serial0 = &uart0; mmc0 = &mmc0; };
+	chosen { stdout-path = "serial0:115200n8"; };
+};
+
+/* No display in U-Boot: drop q8-common RGB panel. */
+/delete-node/ &panel;
+
+&de {
+	status = "disabled";
+};
+
+&tcon0 {
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+	status = "disabled";
+};
+
+&ehci0 {
+	status = "disabled";
+};
+
+&mmc0 {
+	vmmc-supply = <&reg_dcdc1>;
+	bus-width = <4>;
+	broken-cd;
+	status = "okay";
+};
+
+&mmc1 {
+	/delete-property/ mmc-pwrseq;
+	status = "disabled";
+};
+
+&mmc2 {
+	status = "disabled";
+};
+
+&uart0 {
+	/* No pinctrl on purpose: CONFIG_SUNXI_CONSOLE_NO_PINMUX. */
+	status = "okay";
+};
+
+&r_uart {
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+	status = "disabled";
+};
+
+&usb_otg {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usbphy {
+	/delete-property/ usb0_vbus-supply;
+	/delete-property/ usb0_id_det-gpios;
+	/delete-property/ usb0_vbus_power-supply;
+	status = "okay";
+};

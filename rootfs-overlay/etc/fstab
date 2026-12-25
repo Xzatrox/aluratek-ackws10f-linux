@@ -1,0 +1,3 @@
+LABEL=framroot / ext4 defaults,noatime 0 1
+/swapfile none swap sw 0 0
+tmpfs /var/cache/firefox-kiosk tmpfs defaults,noatime,mode=0700,size=96M 0 0
