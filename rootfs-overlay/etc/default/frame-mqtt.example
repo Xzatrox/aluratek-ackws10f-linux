@@ -1,0 +1,8 @@
+# Copy to /etc/default/frame-mqtt (chmod 600) and enable frame-mqtt.service
+MQTT_HOST=homeassistant.local
+MQTT_PORT=1883
+MQTT_USER=YOUR_MQTT_USER
+MQTT_PASS=YOUR_MQTT_PASSWORD
+MQTT_TLS=0
+MQTT_POLL_SEC=15
+HA_DISCOVERY_PREFIX=homeassistant

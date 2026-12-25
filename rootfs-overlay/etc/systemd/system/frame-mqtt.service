@@ -1,0 +1,15 @@
+[Unit]
+Description=Aluratek Frame Home Assistant MQTT Discovery Agent
+After=network-online.target kiosk.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/frame-mqtt
+ExecStart=/usr/bin/python3 /usr/local/bin/frame-mqtt-agent.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

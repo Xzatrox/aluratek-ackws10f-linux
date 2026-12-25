@@ -13,7 +13,7 @@ Run **mainline Linux (`6.12`) + Debian 12 (`bookworm`, `armhf`)** cleanly from a
 - **Touchscreen (`silead_ts` / GSL1680):** Calibrated (`1024×640` raw coordinates + X11 `TransformationMatrix`), 4-byte `0xbc` reset fix, coordinate clamping, and 3 s ESD fault-recovery watchdog.
 - **Accelerometer (`da280`):** MiraMEMS DA280 3-axis accelerometer on `i2c-1` (`0x27`), exposed via Linux IIO (`/sys/bus/iio/devices/`) and `:8080` HTTP API (`?cmd=accel`, `?cmd=rotate&val=...`).
 - **Wi-Fi (`esp8089` SDIO):** Stock-extracted ESP8089 firmware + udev power-save disable (`iw dev wlan0 set power_save off`).
-- **Kiosk Stack:** Openbox + Firefox ESR (`layout.frame_rate=30`, RAM/surface caches + `96M` `tmpfs` HTTP cache) + `onboard` auto-showing on-screen keyboard + `edge-nav.py` swipe gestures + `:8080` HTTP control endpoint (`frame-control.py`).
+- **Kiosk Stack:** Openbox + Firefox ESR (`layout.frame_rate=30`, RAM/surface caches + `96M` `tmpfs` HTTP cache) + `onboard` auto-showing on-screen keyboard + `edge-nav.py` swipe gestures + `:8080` HTTP control endpoint (`frame-control.py`) + Home Assistant **MQTT Discovery** agent (`frame-mqtt-agent.py`).
 
 ## Hardware Map (Verified from Stock `script.bin`)
 | Subsystem | Details |
@@ -86,18 +86,19 @@ make KSRC=../linux-6.12 ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j$(nproc)
    ```
 3. Install kernel modules (`make modules_install INSTALL_MOD_PATH=...`), copy `esp8089.ko` (`depmod -b ... 6.12.0-dirty`), copy `firmware/` to `/lib/firmware/`, and overlay `rootfs-overlay/` onto Partition 2.
 4. Install required Debian packages in the rootfs:
-   `xserver-xorg-core xserver-xorg-video-modesetting xinit openbox firefox-esr onboard python3-evdev python3-tk xdotool x11-xserver-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libgles2 libglx-mesa0 wpasupplicant iw curl dbus-x11 at-spi2-core`
-5. Configure your local Wi-Fi and dashboard URL on Partition 2:
+   `xserver-xorg-core xserver-xorg-video-modesetting xinit openbox firefox-esr onboard python3-evdev python3-tk python3-paho-mqtt xdotool x11-xserver-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libgles2 libglx-mesa0 wpasupplicant iw curl dbus-x11 at-spi2-core`
+5. Configure your local Wi-Fi, kiosk URL, and optional Home Assistant MQTT Discovery on Partition 2:
    - Copy `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf.example` -> `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` (`chmod 600`)
    - Copy `/etc/default/kiosk.example` -> `/etc/default/kiosk` and update `/root/.ff-kiosk/user.js` homepage if needed.
-   - Enable services: `kiosk.service`, `pf-boot-confirm.service`, `systemd-networkd.service`, `wpa_supplicant@wlan0.service`, `ssh.service`.
+   - *(Optional HA Device integration)* Copy `/etc/default/frame-mqtt.example` -> `/etc/default/frame-mqtt` (`chmod 600`) and enable `frame-mqtt.service` to auto-register the frame in Home Assistant with backlight slider, rotation selector, reload/reboot buttons, accelerometer orientation, Wi-Fi RSSI, RAM/disk/CPU/uptime sensors.
+   - Enable services: `kiosk.service`, `pf-boot-confirm.service`, `systemd-networkd.service`, `wpa_supplicant@wlan0.service`, `ssh.service`, and `frame-mqtt.service`.
 
 ---
 
 ## Recovery & Tips
 - **USB Mass Storage (UMS) fallback:** Set `pf_mode=ums` in `/boot/uEnv.txt` (or `pf_mode=auto` to auto-enter UMS if a boot fails before `pf-boot-confirm.service` runs) to expose the SD card directly as a USB drive to a host PC.
 - **USB SSH:** When plugged into a PC via USB OTG, the frame enumerates RNDIS Ethernet at `192.168.7.2`.
-- **HTTP control API (`:8080`):** Supports `GET /?cmd=back|forward|reload|home|restart|reboot|status|accel`, `GET /?cmd=brightness&val=0..100`, and `GET /?cmd=rotate&val=left|right|normal|inverted`.
+- **HTTP control API (`:8080`):** Supports `GET /?cmd=back|forward|reload|home|restart|reboot|status|accel`, `GET /?cmd=brightness&val=0..10`, and `GET /?cmd=rotate&val=left|right|normal|inverted`.
 - **Hardware caveat:** Similar retail/white-label frames (`PF1007L`, `BIUFRAME`, `AEEZO`) sometimes ship different SoCs (Rockchip RK3126) or panel/touch variants — verify `Allwinner A33` (`sunxi-fel` `1f3a:efe8` / Android `ro.product.board=astar`) before assuming compatibility.
 
 ## Licenses
